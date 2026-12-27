@@ -1,0 +1,72 @@
+name: Dependency security audit
+
+on:
+  push:
+    branches: [master, dev, 'security/**']
+  pull_request:
+    branches: [master, dev]
+  schedule:
+    - cron: '15 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Audit full locked dependency tree (including development dependencies)
+        run: |
+          npm audit --json --audit-level=high > npm-audit.json
+          node scripts/check-security-audit.js npm-audit.json
+      - name: Keep full audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-security-audit
+          path: npm-audit.json
+          if-no-files-found: error
+
+  integration:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mongodb:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run test:dependencies
+      - name: MongoDB, MiniMed, bridge and Nightscout API integration
+        run: |
+          npx --no-install env-cmd -f ./tests/ci.test.env mocha \
+            --timeout 15000 --require ./tests/hooks.js --exit \
+            ./tests/mongo-storage.test.js ./tests/mongo-storage.retry.test.js \
+            ./tests/mongo-pool-config.test.js ./tests/mmconnect.test.js \
+            ./tests/bridge.test.js ./tests/bridge-connect-compat.test.js \
+            ./tests/dependency-axios.test.js ./tests/api3.renderer.test.js
+      - run: npm run test-ci
+      - run: npm run test:core
