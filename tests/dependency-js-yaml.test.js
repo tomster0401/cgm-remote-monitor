@@ -15,7 +15,7 @@ const lock = require('../package-lock.json');
 const consumers = ['eslint', '@eslint/eslintrc', '@istanbuljs/load-nyc-config', 'mocha'];
 const versions = [
   { consumer: 'eslint', major: 3, method: 'safeLoad', all: 'safeLoadAll', dump: 'safeDump' },
-  { consumer: 'mocha', major: 4, method: 'load', all: 'loadAll', dump: 'dump' }
+  { consumer: 'mocha', major: 5, method: 'load', all: 'loadAll', dump: 'dump' }
 ];
 
 function run(program, args, cwd) {
@@ -40,7 +40,7 @@ describe('js-yaml dependency compatibility', function () {
       // eslint-disable-next-line security/detect-non-literal-require
       const installed = require(path.resolve(__dirname, '..', name, 'package.json'));
       assert.strictEqual(installed.version, entry.version);
-      assert.ok(semver.satisfies(installed.version, '>=3.15.2 <4 || >=4.3.2 <5'));
+      assert.ok(semver.satisfies(installed.version, '>=3.15.2 <4 || >=4.3.2 <5 || >=5.6.1 <6'));
     }
     for (const consumer of consumers) {
       const consumerRequire = createRequire(require.resolve(consumer));
@@ -56,7 +56,11 @@ describe('js-yaml dependency compatibility', function () {
     describe('js-yaml ' + version.major + '.x', function () {
       const consumerRequire = createRequire(require.resolve(version.consumer));
       const yaml = consumerRequire('js-yaml');
-      const load = yaml[version.method];
+      // YAML 5 defaults to the YAML 1.2 Core schema; legacy merge and ordered-map
+      // tags are opt-in. Exercise their security limits explicitly as well as
+      // the new default below, rather than reverting Mocha to an unsupported API.
+      const schema = version.major === 5 ? yaml.CORE_SCHEMA.withTags(yaml.mergeTag, yaml.omapTag) : undefined;
+      const load = (input, opts) => yaml[version.method](input, { ...opts, ...(schema ? { schema } : {}) });
 
       it('preserves configuration values, anchors and explicit merge overrides', function () {
         const value = load('base: &base {timeout: 5000, enabled: true}\nconfig:\n  <<: *base\n  timeout: 3000\n  label: "off"\n');
@@ -84,7 +88,7 @@ describe('js-yaml dependency compatibility', function () {
 
       it('bounds merge work across multiple documents in one call', function () {
         const input = 'config: {<<: {enabled: true}}\n---\nconfig: {<<: {enabled: false}}';
-        const loadAll = yaml[version.all];
+        const loadAll = (input, opts) => yaml[version.all](input, { ...opts, ...(schema ? { schema } : {}) });
         assert.strictEqual(loadAll(input, { maxTotalMergeKeys: 4 }).length, 2);
         assert.throws(() => loadAll(input, { maxTotalMergeKeys: 3 }), /maxTotalMergeKeys/);
       });
@@ -99,12 +103,12 @@ describe('js-yaml dependency compatibility', function () {
       });
 
       it('rejects executable YAML tags through the safe configuration API', function () {
-        assert.throws(() => load('!!js/function "function () { return 1; }"'), /unknown tag/);
+        assert.throws(() => load('!!js/function "function () { return 1; }"'), /unknown (?:scalar )?tag/);
       });
 
       it('preserves ordered maps and rejects duplicate keys', function () {
         assert.deepStrictEqual(load('!!omap\n- constructor: 1\n- __proto__: 2\n'), [{ constructor: 1 }, JSON.parse('{"__proto__":2}')]);
-        assert.throws(() => load('!!omap\n- repeated: 1\n- repeated: 2\n'), /cannot resolve/);
+        assert.throws(() => load('!!omap\n- repeated: 1\n- repeated: 2\n'), /cannot resolve|duplicated|duplicate/i);
       });
 
       it('parses a large ordered map without quadratic CPU consumption', function () {
@@ -114,7 +118,8 @@ describe('js-yaml dependency compatibility', function () {
           const yaml = require(process.argv[1]);
           const count = 200000;
           const source = '!!omap\\n' + Array.from({length: count}, (_, i) => '- k' + i + ': ' + i).join('\\n');
-          const result = yaml[process.argv[2]](source);
+          const schema = yaml.CORE_SCHEMA && yaml.CORE_SCHEMA.withTags ? yaml.CORE_SCHEMA.withTags(yaml.omapTag) : undefined;
+          const result = yaml[process.argv[2]](source, schema ? { schema } : {});
           assert.strictEqual(result.length, count);
           assert.strictEqual(result[count - 1]['k' + (count - 1)], count - 1);
         `;
@@ -122,6 +127,14 @@ describe('js-yaml dependency compatibility', function () {
       });
     });
   }
+
+  it('Mocha YAML 5 defaults to literal merge keys and rejects legacy tags unless explicitly enabled', function () {
+    const yaml = createRequire(require.resolve('mocha'))('js-yaml');
+    const data = yaml.load('base: &base {timeout: 3000}\nconfig: {<<: *base}');
+    assert.deepStrictEqual(data.config, { '<<': {timeout: 3000} });
+    assert.throws(() => yaml.load('!!omap\n- item: 1'), /unknown sequence tag/);
+    assert.throws(() => yaml.load('!!js/function "function () {}"'), /unknown scalar tag/);
+  });
 
   describe('tool configuration consumers', function () {
     let directory;

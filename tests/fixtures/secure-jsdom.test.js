@@ -1,7 +1,7 @@
 'use strict';
 
 const should = require('should');
-const { createSecureDOM, NoNetworkLoader } = require('./secure-jsdom');
+const { createSecureDOM, blockNetworkRequest } = require('./secure-jsdom');
 
 describe('tests/fixtures/secure-jsdom', function () {
 
@@ -34,12 +34,31 @@ describe('tests/fixtures/secure-jsdom', function () {
     (function () { xhr.send(); }).should.throw(/disabled/);
   });
 
-  it('NoNetworkLoader rejects network fetches', function () {
-    const loader = new NoNetworkLoader();
-    return loader.fetch('http://example.com/').then(
-      function () { throw new Error('should not resolve'); },
-      function (err) { err.message.should.match(/network access blocked/); }
-    );
+  it('the request interceptor rejects network fetches', function () {
+    (function () { blockNetworkRequest({ url: 'http://example.com/' }); })
+      .should.throw(/network access blocked/);
+  });
+
+  it('blocks external resources before a request reaches a local server', async function () {
+    const http = require('http');
+    const { once } = require('events');
+    const { VirtualConsole } = require('jsdom');
+    let requests = 0;
+    const server = http.createServer((req, res) => { requests++; res.end('body {}'); });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const url = 'http://127.0.0.1:' + server.address().port;
+      const virtualConsole = new VirtualConsole();
+      const blocked = once(virtualConsole, 'jsdomError');
+      env = createSecureDOM('<link rel="stylesheet" href="' + url + '/style.css">', { virtualConsole });
+      const [error] = await blocked;
+      error.message.should.match(/Could not load/);
+      requests.should.equal(0);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
   });
 
 });
