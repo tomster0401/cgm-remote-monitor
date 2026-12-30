@@ -151,7 +151,7 @@
     "simple-statistics": "^0.7.0",
     "socket.io": "4.8.4",
     "socket.io-client": "4.8.4",
-    "socks": "2.8.10",
+    "socks": "2.8.11",
     "stream-browserify": "^3.0.0",
     "style-loader": "^0.23.1",
     "swagger-ui-dist": "^4.13.2",
@@ -180,11 +180,11 @@
     "webpack-dev-middleware": "^8.0.3",
     "webpack-hot-middleware": "^2.25.2",
     "xml2js": "^0.5.0",
-    "xss": "^1.0.15"
+    "xss": "^1.0.17"
   },
   "overrides": {
     "follow-redirects": "1.16.3",
-    "node-forge": "1.4.6",
+    "node-forge": "1.6.0",
     "lodash": "4.18.1",
     "ip-address": "10.7.8",
     "postcss": "8.5.28",
